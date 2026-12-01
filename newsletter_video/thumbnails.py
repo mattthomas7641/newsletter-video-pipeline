@@ -28,7 +28,7 @@ log = logging.getLogger("newsletter_video")
 
 THUMB_SIZE = (1280, 720)
 MAX_BYTES = 2 * 1024 * 1024
-LAYOUTS = ("avx", "explainer", "avatar")
+LAYOUTS = ("avx", "explainer", "avatar", "beat")
 _remembered: dict[str, tuple[float, str]] = {}
 
 
@@ -191,6 +191,10 @@ def compose(frame, layout: str):
         canvas.paste(avatar, (-30, H - avatar.height), mask)
         return canvas
     canvas = _blurred_fill(frame)
+    if layout == "beat":  # the deep dive: the headline and the window, as large as they fit
+        band = _fit(frame.crop((30, 80, 1050, 1170)), W, H)
+        canvas.paste(band, ((W - band.width) // 2, (H - band.height) // 2))
+        return canvas
     if layout == "avatar":
         # The hook card full-bleed over its own gameplay (a 16:9 window of the frame, no seams): pasting the
         # avatar in as a rectangle showed hard-edged gameplay around him.
@@ -241,6 +245,8 @@ def layout_of(sidecar: dict) -> str:
     style = plan.get("style") or (sidecar.get("look") or {}).get("style")
     if style == "avx":
         return "avx"
+    if style == "beat":
+        return "beat"
     if plan.get("scenes") or style == "explainer":
         return "explainer"
     return "avatar"

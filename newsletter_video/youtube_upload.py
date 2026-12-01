@@ -127,6 +127,8 @@ def write_metadata(script: Script, video_path: Path, privacy: str | None = None)
         from .explainer_writer import plan_dict
 
         metadata["scene_plan"] = plan_dict(script.plan)
+    elif getattr(script, "beat_plan", None):  # deep dive: the plan that was rendered
+        metadata["scene_plan"] = script.beat_plan
     elif getattr(script, "avx_scenes", None):  # avatar explainer: the scene list that was rendered
         from .avx_writer import plan_dict as avx_plan_dict
 

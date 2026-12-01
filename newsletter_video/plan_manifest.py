@@ -120,6 +120,8 @@ def entry_from_script(script: Script, index: int, look_overrides: dict | None = 
         from .explainer_writer import plan_dict
 
         entry["scene_plan"] = plan_dict(plan)
+    elif getattr(script, "beat_plan", None):  # the deep dive: its plan, so a render needs no writer call
+        entry["scene_plan"] = script.beat_plan
     elif getattr(script, "avx_scenes", None):  # the avatar explainer: its scene list, so a render needs no writer call
         from .avx_writer import plan_dict as avx_plan_dict
 
@@ -135,8 +137,14 @@ def script_from_entry(entry: dict) -> Script:
     raw = entry.get("script") or {}
     plan_raw = entry.get("scene_plan")
     from .avx_writer import is_avx_plan
+    from .beat_writer import is_beat_plan
 
-    if is_avx_plan(plan_raw):  # the avatar explainer's scene list, checked for shape again on the way out
+    if is_beat_plan(plan_raw):  # the deep dive's plan: the same script the writer made, rebuilt without Claude
+        from .beat_writer import to_script
+
+        script = to_script(plan_raw["spec"], stories)
+        script.writer = str(entry.get("writer") or "claude")
+    elif is_avx_plan(plan_raw):  # the avatar explainer's scene list, checked for shape again on the way out
         from .avx_writer import script_from_scenes, validate_scenes
 
         scenes, _ = validate_scenes(plan_raw["scenes"], strict=False)

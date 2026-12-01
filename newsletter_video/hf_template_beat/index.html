@@ -1,0 +1,756 @@
+<!doctype html>
+<!--
+  Byte Sized deep dive, "beat" format (1080x1920). One story per video, told in chapters.
+  Top: chapter label + a headline that types out the spoken sentence, key words in the accent colour.
+  Middle: ONE window that stays put for the whole video while its rows change (bars fill, numbers count).
+  Bottom: the narrator, who changes pose on the beat, bounces as he talks and blinks, next to a prop
+  (big number, receipt, pie, pill). The background colour changes with every chapter.
+
+  Driven by a payload (variable `story`) written by the builder: every time in it is in seconds on the
+  video's timeline, already matched to the spoken words. Assets: assets/voice.wav, assets/pose-N.png.
+-->
+<html
+  lang="en"
+  data-composition-variables='[{"id":"story","type":"string","label":"Story JSON","default":"{}"}]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="lib/gsap.min.js"></script>
+    <script src="lib/CustomEase.min.js"></script>
+    <style>
+      @font-face { font-family: "Inter Tight"; font-style: normal; font-weight: 100 900; font-display: block; src: url("fonts/InterTight-latin.woff2") format("woff2"); }
+      @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: block; src: url("fonts/JetBrainsMono-latin.woff2") format("woff2"); }
+      @font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: block; src: url("fonts/InstrumentSerif-Italic-latin.woff2") format("woff2"); }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1080px; height: 1920px; overflow: hidden; background: #0e1430; }
+      #root { position: relative; width: 100%; height: 100%; overflow: hidden; font-family: "Inter Tight", sans-serif; }
+
+      /* ---- chapters: background, label, headline and props travel together ---- */
+      .chap { position: absolute; inset: 0; background: var(--bg); }
+      .th-dark { --bg: #0e1430; --fg: #ffffff; --muted: #8e9bd0; --dim: rgba(255,255,255,.16); --line: rgba(255,255,255,.04); --accent: #f74d21; --ink: #0e1430; }
+      .th-lav { --bg: #f1f4fd; --fg: #0e1430; --muted: #6b76a8; --dim: rgba(14,20,48,.12); --line: rgba(47,79,224,.075); --accent: #f74d21; --ink: #0e1430; }
+      .th-white { --bg: #fffdf8; --fg: #0e1430; --muted: #6b76a8; --dim: rgba(14,20,48,.12); --line: rgba(14,20,48,.045); --accent: #f74d21; --ink: #0e1430; }
+      .th-blue { --bg: #2f4fe0; --fg: #ffffff; --muted: #c4ceff; --dim: rgba(255,255,255,.25); --line: rgba(255,255,255,.07); --accent: #ffd166; --ink: #0e1430; }
+      .th-cream { --bg: #f6eee0; --fg: #0e1430; --muted: #7a6f5c; --dim: rgba(14,20,48,.12); --line: rgba(14,20,48,.05); --accent: #f74d21; --ink: #0e1430; }
+      .grid { position: absolute; inset: 0; background-image: linear-gradient(var(--line) 2px, transparent 2px), linear-gradient(90deg, var(--line) 2px, transparent 2px); background-size: 72px 72px; }
+      .prog { position: absolute; top: 96px; left: 72px; right: 72px; display: flex; gap: 12px; }
+      .prog i { flex: 1; height: 8px; border-radius: 8px; background: var(--dim); overflow: hidden; display: block; }
+      .prog i b { display: block; width: 100%; height: 100%; border-radius: 8px; background: var(--accent); transform-origin: 0 50%; }
+      .top { position: absolute; top: 140px; left: 72px; right: 72px; display: flex; justify-content: space-between; font: 600 30px "JetBrains Mono", monospace; letter-spacing: .04em; color: var(--muted); }
+      .top .ctr b { color: var(--accent); font-weight: 700; }
+      .phrase { position: absolute; top: 214px; left: 72px; width: 936px; height: 330px; font-size: 98px; line-height: 1.05; font-weight: 800; letter-spacing: -.025em; color: var(--fg); }
+      .phrase .tok { display: inline-block; white-space: pre; }
+      .phrase .tok.em { color: var(--accent); }
+      .brand { position: absolute; left: 72px; bottom: 84px; font: 700 28px "JetBrains Mono", monospace; letter-spacing: .08em; color: var(--muted); }
+
+      /* ---- props (bottom-left, next to the narrator) ---- */
+      .props { position: absolute; left: 64px; top: 1210px; width: 520px; height: 520px; }
+      .prop { position: absolute; left: 0; bottom: 0; }
+      .big { font: 900 196px "Inter Tight", sans-serif; letter-spacing: -.05em; color: #f74d21; line-height: .9; text-shadow: 0 10px 0 rgba(0,0,0,.14); white-space: nowrap; display: block; width: 520px; height: 210px; transform-origin: 20% 80%; }
+      .th-blue .big { color: #ffd166; }
+      .pill { display: block; width: max-content; max-width: 560px; overflow: hidden; padding: 16px 30px; border-radius: 60px; background: #fff; border: 4px solid #0e1430; font: 800 34px "JetBrains Mono", monospace; color: #0e1430; box-shadow: 8px 8px 0 #0e1430; white-space: nowrap; transform-origin: 20% 50%; }
+      .receipt { width: 360px; height: 330px; padding: 30px 30px 36px; background: #fff; border: 4px solid #0e1430; box-shadow: 10px 10px 0 #0e1430; font: 600 30px "JetBrains Mono", monospace; color: #0e1430; transform-origin: 50% 100%; }
+      .receipt b { display: block; font: 900 110px "Inter Tight", sans-serif; color: #f74d21; letter-spacing: -.04em; line-height: 1; margin: 6px 0 10px; }
+      .receipt hr { border: 0; border-top: 3px dashed #0e1430; margin: 14px 0; }
+      .pie { width: 240px; height: 240px; border-radius: 50%; border: 8px solid #0e1430; box-shadow: 10px 10px 0 #0e1430; background: conic-gradient(#f74d21 0 calc(var(--p, 0) * 1%), #ffffff 0); transform-origin: 50% 50%; }
+      .frac { font: 900 130px "Inter Tight", sans-serif; color: #f74d21; letter-spacing: -.04em; line-height: 1; display: block; width: 360px; height: 130px; transform-origin: 10% 80%; }
+
+      /* ---- the window: one frame for the whole video, its contents change per chapter ---- */
+      #win { position: absolute; top: 586px; left: 60px; width: 960px; height: 560px; border-radius: 34px; background: #151c44; border: 3px solid #f74d21; box-shadow: 0 0 70px rgba(247,77,33,.32); overflow: hidden; }
+      .wset { position: absolute; inset: 0; }
+      .wbar { display: flex; align-items: center; gap: 14px; height: 86px; padding: 0 34px; border-bottom: 2px dashed rgba(255,255,255,.16); font: 600 30px "JetBrains Mono", monospace; color: #c9d2f5; }
+      .wbar u { width: 20px; height: 20px; border-radius: 50%; display: block; }
+      .wbar .tag { margin-left: auto; color: #f74d21; font-weight: 800; }
+      .row { position: relative; display: flex; align-items: center; gap: 22px; margin: 22px 26px 0; padding: 22px; height: 128px; border-radius: 24px; }
+      .row .hot { position: absolute; inset: 0; border-radius: 24px; border: 3px solid #f74d21; background: rgba(247,77,33,.10); }
+      .chip { position: relative; width: 80px; height: 80px; border-radius: 22px; background: #fff; display: grid; place-items: center; font: 800 30px "JetBrains Mono", monospace; color: #0e1430; flex: none; }
+      .nm { position: relative; flex: 1; min-width: 0; color: #fff; font-size: 42px; font-weight: 700; line-height: 1.1; }
+      .nm .nmt { display: block; white-space: nowrap; overflow: hidden; }
+      .nm small { display: block; font: 500 25px "JetBrains Mono", monospace; color: #9aa7da; margin-top: 8px; white-space: nowrap; overflow: hidden; }
+      .meter { position: relative; width: 120px; height: 30px; border-radius: 30px; background: rgba(255,255,255,.13); overflow: hidden; flex: none; }
+      .meter i { display: block; width: 100%; height: 100%; border-radius: 30px; background: linear-gradient(90deg, #6f8bff, #f74d21); transform-origin: 0 50%; }
+      .val { position: relative; font: 800 44px "JetBrains Mono", monospace; color: #fff; min-width: 120px; max-width: 380px; text-align: right; flex: none; white-space: nowrap; overflow: hidden; }
+      .check { display: flex; gap: 22px; align-items: center; margin: 26px 34px 0; height: 72px; color: #fff; font-size: 42px; font-weight: 700; white-space: nowrap; }
+      .check span { min-width: 0; overflow: hidden; }
+      .check u { width: 62px; height: 62px; border-radius: 16px; background: #2bb673; display: grid; place-items: center; font: 900 40px "Inter Tight", sans-serif; color: #fff; text-decoration: none; flex: none; }
+      .check.dense { margin-top: 15px; height: 64px; font-size: 38px; }
+      .check.dense u { width: 54px; height: 54px; font-size: 34px; }
+      .wbar span:not(.tag) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 640px; }
+      .foot { position: absolute; left: 34px; right: 34px; bottom: 26px; padding-top: 20px; border-top: 2px dashed rgba(255,255,255,.16); font: 500 27px "JetBrains Mono", monospace; color: #9aa7da; white-space: nowrap; }
+      .foot b { color: #f74d21; font-weight: 700; }
+
+
+      /* ---- window views: the window shows the actual thing being talked about ---- */
+      .wview { position: absolute; left: 0; right: 0; top: 86px; bottom: 0; overflow: hidden; }
+      .illus { position: absolute; right: 26px; bottom: 16px; font: 500 22px "JetBrains Mono", monospace; color: #7f8cc4; letter-spacing: .06em; }
+      /* a real screenshot, with the sentence being quoted highlighted */
+      .shot { position: absolute; left: 24px; top: 16px; width: 912px; height: 442px; border-radius: 18px; background: #ffffff; overflow: hidden; }
+      .shot .cam { position: absolute; left: 0; top: 0; width: 912px; height: 530px; transform-origin: 50% 50%; }
+      .shot img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+      .shot .hl { position: absolute; background: rgba(247,77,33,.34); border-radius: 5px; transform-origin: 0 50%; }
+      /* a conversation */
+      .bub { position: absolute; padding: 20px 28px; border-radius: 30px; font: 600 35px "Inter Tight", sans-serif; line-height: 1.2; transform-origin: 50% 100%; }
+      .bub.me { right: 30px; background: #2f4fe0; color: #fff; border-bottom-right-radius: 8px; }
+      .bub.ai { left: 30px; background: #ffffff; color: #0e1430; border-bottom-left-radius: 8px; }
+      .bub.ok { left: 30px; background: #2bb673; color: #fff; border-bottom-left-radius: 8px; font-weight: 800; }
+      /* two dates compared */
+      .cal { position: absolute; top: 22px; width: 232px; height: 220px; border-radius: 22px; background: #fff; overflow: hidden; }
+      .cal .hd { height: 54px; display: grid; place-items: center; color: #fff; font: 800 25px "JetBrains Mono", monospace; letter-spacing: .08em; background: #6b76a8; }
+      .cal.hot .hd { background: #f74d21; }
+      .cal .day { font: 900 104px "Inter Tight", sans-serif; color: #0e1430; text-align: center; line-height: 118px; letter-spacing: -.03em; }
+      .cal .sub { font: 700 22px "JetBrains Mono", monospace; text-align: center; color: #6b76a8; letter-spacing: .04em; }
+      .vbar { position: absolute; top: 34px; width: 92px; height: 208px; }
+      .vbar i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 16px 16px 6px 6px; background: linear-gradient(180deg, #f74d21, #6f8bff); transform-origin: 50% 100%; display: block; }
+      .vbar.base i { background: #5b679c; }
+      .vbar span { position: absolute; left: -40px; right: -40px; text-align: center; font: 800 28px "JetBrains Mono", monospace; color: #fff; }
+      .kchip { position: absolute; top: 270px; width: 284px; height: 178px; border-radius: 22px; background: rgba(255,255,255,.07); border: 3px solid rgba(255,255,255,.16); padding: 18px 24px; }
+      .kchip b { display: block; font: 900 74px "Inter Tight", sans-serif; color: #fff; letter-spacing: -.03em; line-height: 80px; }
+      .kchip span { display: block; font: 600 25px "JetBrains Mono", monospace; color: #9aa7da; line-height: 1.25; margin-top: 6px; }
+      .kchip .edge { position: absolute; inset: -3px; border-radius: 22px; border: 3px solid #f74d21; background: rgba(247,77,33,.10); }
+      .kchip b, .kchip span { position: relative; }
+      /* people */
+      .per { position: absolute; width: 96px; height: 138px; }
+      .per i { position: absolute; left: 22px; top: 0; width: 52px; height: 52px; border-radius: 50%; background: #56629a; display: block; }
+      .per b { position: absolute; left: 0; top: 60px; width: 96px; height: 78px; border-radius: 48px 48px 14px 14px; background: #56629a; display: block; }
+      .plabel { position: absolute; left: 36px; right: 36px; bottom: 22px; font: 700 32px "Inter Tight", sans-serif; color: #fff; }
+      .plabel em { font-style: normal; color: #f74d21; }
+      /* receipts */
+      .rtag { position: absolute; left: 34px; top: 20px; padding: 10px 20px; border-radius: 40px; background: rgba(247,77,33,.14); border: 2px solid #f74d21; font: 700 26px "JetBrains Mono", monospace; color: #ffb199; letter-spacing: .04em; }
+      .rcpt { position: absolute; background: #fff; border-radius: 6px; padding: 22px 24px; font: 600 24px "JetBrains Mono", monospace; color: #0e1430; box-shadow: 0 10px 0 rgba(0,0,0,.25); transform-origin: 50% 0; }
+      .rcpt b { display: block; font: 900 78px "Inter Tight", sans-serif; letter-spacing: -.03em; line-height: 86px; color: #f74d21; }
+      .rcpt hr { border: 0; border-top: 3px dashed #0e1430; margin: 12px 0; }
+      .rcpt u { display: block; height: 14px; border-radius: 8px; background: #d5daee; margin: 12px 0; text-decoration: none; }
+      /* shops an agent compares */
+      .shop { position: absolute; top: 28px; width: 272px; height: 316px; border-radius: 22px; background: #fff; padding: 22px; }
+      .shop .nm2 { font: 800 30px "Inter Tight", sans-serif; color: #0e1430; }
+      .shop .ln { margin-top: 20px; font: 600 21px "JetBrains Mono", monospace; color: #6b76a8; }
+      .shop .ln u { display: block; height: 16px; border-radius: 8px; background: #d5daee; margin-top: 8px; text-decoration: none; }
+      .shop .pick { position: absolute; inset: -5px; border-radius: 26px; border: 6px solid #f74d21; }
+      .shop .badge { position: absolute; right: 10px; top: 10px; padding: 8px 18px; border-radius: 40px; background: #f74d21; color: #fff; font: 800 26px "JetBrains Mono", monospace; }
+      .scan { position: absolute; top: 12px; left: 0; width: 150px; height: 350px; background: linear-gradient(90deg, rgba(111,139,255,0), rgba(111,139,255,.45), rgba(111,139,255,0)); }
+      .schip { position: absolute; left: 30px; bottom: 26px; padding: 12px 24px; border-radius: 40px; background: rgba(255,255,255,.08); border: 2px solid rgba(255,255,255,.2); font: 700 28px "JetBrains Mono", monospace; color: #fff; }
+
+
+      /* ---- explaining views: a quote, a share of something, steps in time, things side by side, two voices ---- */
+      .qcard { position: absolute; left: 24px; top: 16px; width: 912px; height: 442px; border-radius: 18px; background: #ffffff; padding: 30px 44px; }
+      .qmark { display: block; font: 400 170px "Instrument Serif", serif; font-style: italic; color: #f74d21; line-height: 110px; height: 78px; }
+      .qtext { font: 800 50px "Inter Tight", sans-serif; color: #0e1430; line-height: 1.14; letter-spacing: -.02em; }
+      .qtext em { font-style: normal; color: #f74d21; }
+      .qby { position: absolute; left: 44px; right: 44px; bottom: 26px; font: 600 24px "JetBrains Mono", monospace; color: #6b76a8; }
+      .donut { position: absolute; left: 60px; top: 64px; width: 330px; height: 330px; border-radius: 50%; background: conic-gradient(#f74d21 0 calc(var(--p, 0) * 1%), rgba(255,255,255,.14) 0); }
+      .donut .hole { position: absolute; inset: 56px; border-radius: 50%; background: #151c44; display: grid; place-items: center; font: 900 84px "Inter Tight", sans-serif; color: #fff; letter-spacing: -.03em; }
+      .dcap { position: absolute; left: 440px; right: 30px; top: 110px; }
+      .dcap b { display: block; font: 800 54px "Inter Tight", sans-serif; color: #fff; line-height: 1.08; letter-spacing: -.02em; }
+      .dcap span { display: block; font: 500 26px "JetBrains Mono", monospace; color: #9aa7da; margin-top: 16px; line-height: 1.3; }
+      .tline { position: absolute; left: 100px; width: 760px; top: 112px; height: 8px; border-radius: 8px; background: rgba(255,255,255,.15); }
+      .tfill { display: block; width: 100%; height: 100%; border-radius: 8px; background: #f74d21; transform-origin: 0 50%; }
+      .tnode { position: absolute; top: 82px; width: 68px; height: 68px; border-radius: 50%; background: #2a3370; border: 6px solid #151c44; display: grid; place-items: center; font: 800 28px "JetBrains Mono", monospace; color: #fff; }
+      .tlab { position: absolute; top: 178px; width: 290px; text-align: center; font: 800 36px "Inter Tight", sans-serif; color: #fff; line-height: 1.1; }
+      .tlab small { display: block; font: 500 24px "JetBrains Mono", monospace; color: #9aa7da; margin-top: 10px; line-height: 1.25; }
+      .ecard { position: absolute; top: 24px; height: 326px; border-radius: 22px; background: #fff; padding: 24px 26px; }
+      .ecard .ring { position: absolute; inset: -6px; border-radius: 26px; border: 6px solid #f74d21; }
+      .ecard .hd { position: relative; font: 700 23px "JetBrains Mono", monospace; letter-spacing: .06em; color: #6b76a8; }
+      .ecard .tt { position: relative; font: 900 44px "Inter Tight", sans-serif; color: #0e1430; line-height: 1.05; margin-top: 10px; letter-spacing: -.02em; }
+      .ecard .ln { position: relative; font: 600 27px "Inter Tight", sans-serif; color: #3a4270; margin-top: 12px; line-height: 1.2; }
+      .elink { position: absolute; left: 34px; right: 34px; bottom: 26px; font: 700 31px "Inter Tight", sans-serif; color: #fff; }
+      .elink em { font-style: normal; color: #f74d21; }
+      .lane { position: absolute; left: 30px; width: 900px; height: 150px; border-radius: 20px; background: rgba(255,255,255,.06); overflow: hidden; }
+      .lane .lname { position: absolute; left: 22px; top: 14px; font: 700 24px "JetBrains Mono", monospace; color: #9aa7da; z-index: 2; }
+      .lane .strip { position: absolute; left: 0; top: 46px; height: 92px; width: 3200px; display: flex; align-items: center; gap: 8px; }
+      .lane .strip i { display: block; width: 10px; border-radius: 6px; flex: none; }
+      .dbub { position: absolute; padding: 10px 22px; border-radius: 30px; background: #fff; font: 800 28px "Inter Tight", sans-serif; color: #0e1430; }
+      .dnote { position: absolute; left: 34px; right: 34px; bottom: 22px; font: 600 26px "JetBrains Mono", monospace; color: #9aa7da; }
+      .dnote b { color: #f74d21; font-weight: 700; }
+
+      /* ---- narrator ---- */
+      #av { position: absolute; right: -70px; bottom: -560px; width: 681px; height: 1230px; }
+      .avw { position: absolute; inset: 0; transform-origin: 50% 100%; }
+      .pose { position: absolute; inset: 0; }
+      .pose img { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 18px 30px rgba(0,0,0,.28)); }
+      .lid { position: absolute; border-radius: 50%; }
+      .lid svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+      .mark { position: absolute; left: 92px; top: 10px; width: 110px; height: 110px; border-radius: 50%; background: #fff; border: 5px solid #0e1430; box-shadow: 6px 6px 0 #0e1430; display: grid; place-items: center; font: 900 76px "Inter Tight", sans-serif; color: #f74d21; transform-origin: 50% 100%; }
+
+      /* ---- outro ---- */
+      #outro { position: absolute; left: 72px; top: 610px; width: 936px; height: 420px; }
+      #outro .word { font: 900 150px "Inter Tight", sans-serif; letter-spacing: -.04em; color: #fff; line-height: .95; display: block; width: 936px; height: 150px; }
+      #outro .serif { font: 400 150px "Instrument Serif", serif; font-style: italic; color: #f74d21; line-height: 1; display: block; width: 936px; height: 160px; }
+      #outro .cbox { display: flex; align-items: center; width: 900px; height: 124px; border-radius: 30px; background: #ffffff; padding: 0 38px; box-shadow: 10px 10px 0 #f74d21; margin-bottom: 34px; }
+      #outro .caret { display: block; width: 5px; height: 58px; border-radius: 3px; background: #2f4fe0; margin-right: 14px; flex: none; }
+      #outro .cph { font: 600 44px "Inter Tight", sans-serif; color: #8a93b8; white-space: nowrap; }
+      .is-outro .phrase { font-size: 80px; }
+      #outro .opts { display: flex; flex-wrap: wrap; gap: 26px; width: 936px; }
+      #outro .opt { display: block; padding: 22px 46px; border-radius: 28px; background: #ffffff; color: #0e1430; font: 900 76px "Inter Tight", sans-serif; letter-spacing: -.02em; box-shadow: 10px 10px 0 #f74d21; }
+      #outro .obrand { display: block; margin-top: 30px; font: 700 28px "JetBrains Mono", monospace; letter-spacing: .08em; color: #8e9bd0; }
+      #outro .follow { margin-top: 34px; display: block; width: max-content; padding: 20px 40px; border-radius: 60px; background: #f74d21; font: 800 44px "JetBrains Mono", monospace; color: #fff; transform-origin: 0 50%; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-width="1080" data-height="1920">
+      <div id="chapters"></div>
+      <div id="win"></div>
+      <div id="outro"></div>
+      <div id="av">
+        <div class="avw" id="av-pos"><div class="avw" id="av-hop"><div class="avw" id="av-emph"><div class="avw" id="av-talk"><div class="avw" id="av-bob"><div class="avw" id="av-breathe"></div></div></div></div></div></div>
+      </div>
+      <audio id="voice" src="assets/voice.wav" data-start="0" data-track-index="1"></audio>
+    </div>
+
+    <script>
+      gsap.registerPlugin(CustomEase);
+      CustomEase.create("bs.out", "M0,0 C0.16,1 0.3,1 1,1");
+      CustomEase.create("bs.inOut", "M0,0 C0.83,0 0.17,1 1,1");
+      // Baked damped spring: closed form, so any frame can be seeked directly.
+      function springEase(response, damping) {
+        const w = (2 * Math.PI) / response, z = damping, wd = w * Math.sqrt(1 - z * z);
+        const pos = (t) => 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t));
+        let T = 12 / (z * w);
+        for (let i = 4800; i >= 0; i--) {
+          const t = (i / 4800) * (12 / (z * w));
+          if (Math.abs(1 - pos(t)) > 0.001) { T = ((i + 1) / 4800) * (12 / (z * w)); break; }
+        }
+        const xT = pos(T);
+        return { duration: T, ease: (p) => pos(p * T) + p * (1 - xT) };
+      }
+      const POP = springEase(0.42, 0.58);
+      const SETTLE = springEase(0.5, 0.8);
+
+      const story = JSON.parse(window.__hyperframes.getVariables().story);
+      const END = story.duration || 3;
+      const chapters = story.chapters || [];
+      const NS = "http://www.w3.org/2000/svg";
+      function h(tag, cls, text) {
+        const el = document.createElement(tag);
+        if (cls) el.className = cls;
+        if (text != null) el.textContent = text;
+        return el;
+      }
+      const fmtVal = (v, o) => (o.prefix || "") + (o.decimals ? v.toFixed(o.decimals) : String(Math.round(v))) + (o.suffix || "");
+      // Text always fits its box: shrink the font (down to a floor) until nothing overflows. Runs after fonts load.
+      const px = (el) => parseFloat(getComputedStyle(el).fontSize);
+      function fitWidth(el, minPx) {
+        let s = px(el);
+        while (el.scrollWidth > el.clientWidth + 1 && s > minPx) { s -= 2; el.style.fontSize = s + "px"; }
+      }
+      function fitHeight(el, maxH, minPx, target) {
+        const t = target || el;
+        let s = px(t);
+        while (el.scrollHeight > maxH + 1 && s > minPx) { s -= 2; t.style.fontSize = s + "px"; }
+      }
+
+      function build() {
+        const tl = gsap.timeline({ paused: true });
+        const chapRoot = document.getElementById("chapters");
+        const win = document.getElementById("win");
+        const N = chapters.length;
+
+        function buildRows(set, w, ch, firstAt) {
+          const dense = (w.rows || []).filter((r) => r.check).length >= 5;  // five ticks still fit the window
+          (w.rows || []).forEach((r, k) => {
+            const show = r.show == null ? firstAt + k * 0.1 : r.show;
+            if (r.check) {
+              const row = h("div", "check" + (dense ? " dense" : ""));
+              const box = h("u", "", "✓");
+              const txt = h("span", "", r.text);
+              row.append(box, txt);
+              set.append(row);
+              fitWidth(txt, 28);
+              tl.fromTo(row, { opacity: 0, x: -16 }, { opacity: 1, x: 0, duration: 0.4, ease: "power2.out" }, r.at);
+              tl.fromTo(box, { scale: 0.6 }, { scale: 1, duration: 0.35, ease: "back.out(1.3)" }, r.at + 0.08);
+              return;
+            }
+            const row = h("div", "row");
+            const hot = h("div", "hot");
+            const meter = h("div", "meter"), fill = h("i");
+            meter.append(fill);
+            const nm = h("div", "nm"), nmt = h("span", "nmt", r.name);
+            nm.append(nmt);
+            if (r.name.length > 16) nm.style.fontSize = "35px";
+            nm.append(h("small", "", r.sub || ""));
+            const val = h("div", "val", r.val ? fmtVal(r.val.from, r.val) : r.text || "");
+            row.append(hot, h("div", "chip", r.chip), nm, meter, val);
+            set.append(row);
+            const shown = val.textContent;
+            if (r.val) val.textContent = fmtVal(r.val.to, r.val);
+            fitWidth(val, 26);
+            val.textContent = shown;
+            if (val.offsetWidth > 260) meter.style.display = "none";  // a long value needs the meter's room
+            fitWidth(nmt, 26);
+            if (nmt.scrollWidth > nmt.clientWidth + 1) {  // a long name next to a long value: two lines
+              nmt.style.whiteSpace = "normal"; nmt.style.lineHeight = "1.05";
+              if (px(nmt) < 30) nmt.style.fontSize = "30px";
+              row.style.height = "auto"; row.style.minHeight = "128px";
+              row.style.paddingTop = row.style.paddingBottom = "12px";
+              fitHeight(nmt, 66, 22);
+            }
+            const sub = nm.querySelector("small");
+            const roomy = (w.rows || []).filter((x) => !x.check).length <= 2;  // two rows leave half the window free
+            if (roomy && sub.scrollWidth > sub.clientWidth + 1) {  // let the detail wrap at full size; the row grows
+              sub.style.whiteSpace = "normal"; sub.style.lineHeight = "1.2";
+              row.style.height = "auto"; row.style.minHeight = "128px";
+              fitHeight(sub, 92, 20);
+            }
+            fitWidth(sub, 19);
+            if (sub.scrollWidth > sub.clientWidth + 1) {  // still too long: two lines, with a smaller name above
+              sub.style.whiteSpace = "normal"; sub.style.lineHeight = "1.15"; sub.style.marginTop = "4px";
+              row.style.paddingTop = row.style.paddingBottom = "12px";
+              if (px(nm) > 32) nm.style.fontSize = "32px";
+              fitHeight(sub, 46, 17);
+            }
+            tl.fromTo(row, { opacity: 0, y: 12 }, { opacity: r.dim ? 0.5 : 1, y: 0, duration: 0.38, ease: "power2.out" }, show);
+            const at = r.at == null ? show + 0.2 : r.at;
+            tl.fromTo(fill, { scaleX: 0.02 }, { scaleX: Math.max(0.02, (r.pct || 0) / 100), duration: 0.95, ease: "power3.out" }, at);
+            if (r.val) {
+              const proxy = { v: r.val.from };
+              tl.to(proxy, { v: r.val.to, duration: 0.95, ease: "power3.out", onUpdate: () => (val.textContent = fmtVal(proxy.v, r.val)) }, at);
+            }
+            if (r.hot) {
+              tl.fromTo(hot, { opacity: 0 }, { opacity: 1, duration: 0.35, ease: "sine.out" }, at);
+            } else gsap.set(hot, { opacity: 0 });
+          });
+          // grown rows must still fit the window: shrink every row's text a little until they do
+          for (let guard = 0; guard < 14 && set.scrollHeight > set.clientHeight + 1; guard++)
+            set.querySelectorAll(".row .nmt, .row small").forEach((t) => (t.style.fontSize = Math.max(16, px(t) - 1) + "px"));
+          if (w.foot) {
+            const foot = h("div", "foot");
+            foot.append(document.createTextNode(w.foot[0] + " "), h("b", "", w.foot[1] || ""));
+            set.append(foot);
+            tl.fromTo(foot, { opacity: 0 }, { opacity: 1, duration: 0.2 }, w.footAt == null ? firstAt + 0.4 : w.footAt);
+          }
+        }
+
+        chapters.forEach((ch, i) => {
+          // ---- background, progress, label
+          const el = h("div", "chap th-" + ch.theme + (ch.outro ? " is-outro" : ""));
+          el.append(h("div", "grid"));
+          const prog = h("div", "prog");
+          chapters.forEach((c2, k) => {
+            const seg = h("i"), fill = h("b");
+            seg.append(fill); prog.append(seg);
+            if (k < i) return;
+            if (k > i) { gsap.set(fill, { scaleX: 0 }); return; }
+            tl.fromTo(fill, { scaleX: 0 }, { scaleX: 1, duration: Math.max(0.2, ch.end - ch.start), ease: "none" }, ch.start);
+          });
+          el.append(prog);
+          const top = h("div", "top");
+          top.append(h("span", "lbl", `${ch.prefix != null ? ch.prefix : "// " + String(i + 1).padStart(2, "0")} · ${ch.label}`));
+          const ctr = h("span", "ctr");
+          if (ch.counter) { ctr.append(document.createTextNode(ch.counter[0] + " ")); ctr.append(h("b", "", ch.counter[1])); }
+          top.append(ctr);
+          el.append(top, h("div", "brand", "BYTE SIZED AI NEWS"));
+          chapRoot.append(el);
+          if (i > 0) tl.fromTo(el, { clipPath: "inset(0% 0% 0% 100%)" }, { clipPath: "inset(0% 0% 0% 0%)", duration: 0.55, ease: "power3.inOut" }, ch.start);
+
+          // ---- headline: one phrase at a time, each word lands as it is spoken
+          (ch.phrases || []).forEach((ph, p) => {
+            const box = h("div", "phrase");
+            ph.tokens.forEach((tok, k) => {
+              const sp = h("span", "tok" + (tok.em ? " em" : ""), tok.d + (k + 1 < ph.tokens.length ? " " : ""));
+              box.append(sp);
+              tl.fromTo(sp, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.32, ease: "power2.out" }, Math.max(ch.start + 0.1, tok.t - 0.06));
+            });
+            el.append(box);
+            fitHeight(box, ch.outro ? 376 : 350, 56);
+            if (ph.end != null) tl.to(box, { opacity: 0, y: -10, duration: 0.2, ease: "sine.in" }, ph.end - 0.2);
+          });
+
+          // ---- props
+          const props = h("div", "props");
+          el.append(props);
+          (ch.props || []).forEach((pr) => {
+            let node;
+            if (pr.type === "big") node = h("span", "prop big", pr.text);
+            else if (pr.type === "pill") node = h("span", "prop pill", pr.text);
+            else if (pr.type === "frac") node = h("span", "prop frac", pr.text);
+            else if (pr.type === "receipt") {
+              node = h("div", "prop receipt");
+              node.append(document.createTextNode(pr.head), h("hr"), h("b", "", pr.text), document.createTextNode(pr.sub), h("hr"), document.createTextNode(pr.foot));
+            } else if (pr.type === "pie") node = h("div", "prop pie");
+            if (!node) return;
+            if (pr.size) node.style.fontSize = pr.size + "px";
+            node.style.left = (pr.x || 0) + "px";
+            node.style.bottom = (pr.y || 0) + "px";
+            props.append(node);
+            if (pr.type === "big" || pr.type === "pill" || pr.type === "frac") fitWidth(node, 28);
+            const rot = pr.rot == null ? -5 : pr.rot;
+            if (pr.type === "receipt") {
+              tl.fromTo(node, { opacity: 0, y: 70, rotation: rot }, { opacity: 1, y: 0, rotation: rot, duration: 0.6, ease: "power3.out" }, pr.at);
+            } else if (pr.type === "pie") {
+              tl.fromTo(node, { opacity: 0, scale: 0.88 }, { opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }, pr.at);
+              tl.fromTo(node, { "--p": 0 }, { "--p": pr.pct, duration: 0.95, ease: "power2.inOut" }, pr.at + 0.1);
+            } else {
+              tl.fromTo(node, { opacity: 0, scale: 0.88, y: 28, rotation: rot }, { opacity: 1, scale: 1, y: 0, rotation: rot, duration: 0.5, ease: "power3.out" }, pr.at);
+            }
+            if (pr.until != null) tl.to(node, { opacity: 0, y: -18, duration: 0.24, ease: "sine.in" }, pr.until);
+          });
+
+          // ---- window contents for this chapter
+          if (ch.outro) return;
+          const set = h("div", "wset");
+          const bar = h("div", "wbar");
+          ["#ff5f57", "#febc2e", "#28c840"].forEach((c) => { const d = h("u"); d.style.background = c; bar.append(d); });
+          bar.append(h("span", "", ch.window.title));
+          const tag = h("span", "tag", ch.window.tag || "");
+          bar.append(tag);
+          set.append(bar);
+          win.append(set);
+          tl.fromTo(set, { opacity: 0 }, { opacity: 1, duration: 0.28, ease: "sine.out" }, i === 0 ? 0 : ch.start + 0.2);
+          if (i + 1 < N) tl.to(set, { opacity: 0, duration: 0.18, ease: "sine.in" }, chapters[i + 1].start + 0.02);
+          if (ch.window.tag) tl.fromTo(tag, { opacity: 0 }, { opacity: 1, duration: 0.15 }, ch.window.tagAt == null ? ch.start + 0.3 : ch.window.tagAt);
+          const views = ch.window.views || [{ type: "rows", rows: ch.window.rows, foot: ch.window.foot, footAt: ch.window.footAt }];
+          views.forEach((v, vi) => {
+            const body = h("div", "wview");
+            set.append(body);
+            const vStart = v.at == null ? ch.start : v.at;
+            if (vi > 0) tl.fromTo(body, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "sine.out" }, vStart);
+            if (vi + 1 < views.length) tl.to(body, { opacity: 0, duration: 0.2, ease: "sine.in" }, views[vi + 1].at - 0.05);
+            const first = vStart + (vi === 0 ? 0.3 : 0.12);
+            if (v.illustration) body.append(h("div", "illus", "illustration"));
+
+            if (v.type === "rows") buildRows(body, v, ch, first);
+            else if (v.type === "shot") {
+              // a real screenshot; each quoted sentence is highlighted as it is said, and the view pushes in on it
+              const shot = h("div", "shot"), cam = h("div", "cam"), img = h("img");
+              img.src = "assets/" + v.src;
+              cam.append(img); shot.append(cam); body.append(shot);
+              tl.fromTo(shot, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, first - 0.1);
+              (v.highlights || []).forEach((hl) => {
+                let cx = 0, cy = 0, n = 0;
+                hl.boxes.forEach(([x0, y0, x1, y1], bi) => {
+                  const mark = h("div", "hl");
+                  mark.style.left = x0 * 100 + "%"; mark.style.top = y0 * 100 + "%";
+                  mark.style.width = (x1 - x0) * 100 + "%"; mark.style.height = (y1 - y0) * 100 + "%";
+                  cam.append(mark);
+                  tl.fromTo(mark, { scaleX: 0 }, { scaleX: 1, duration: 0.45, ease: "power2.out" }, hl.at + bi * 0.25);
+                  cx += (x0 + x1) / 2; cy += (y0 + y1) / 2; n++;
+                });
+                if (hl.zoom && n) {  // only when the picture is wider than its text: a full-width post would be cut off
+                  const z = hl.zoom, ox = cx / n - 0.5, oy = cy / n - 0.5;
+                  tl.to(cam, { scale: z, x: -ox * 912 * z, y: -oy * 530 * z, duration: 0.9, ease: "power2.inOut" }, hl.at - 0.15);
+                }
+              });
+            } else if (v.type === "chat") {
+              (v.bubbles || []).forEach((bb) => {
+                const el2 = h("div", "bub " + bb.who, bb.text);
+                el2.style.top = bb.y + "px"; el2.style.width = bb.w + "px";
+                body.append(el2);
+                tl.fromTo(el2, { opacity: 0, y: 26, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.42, ease: "power3.out" }, bb.at);
+              });
+            } else if (v.type === "compare") {
+              const mk = (x, cls, c) => {
+                const cal = h("div", "cal " + cls);
+                cal.style.left = x + "px";
+                cal.append(h("div", "hd", c.head), h("div", "day", c.day), h("div", "sub", c.sub));
+                body.append(cal);
+                return cal;
+              };
+              const c1 = mk(36, "", v.a), c2 = mk(486, "hot", v.b);
+              const bar = (x, cls, hpx) => {
+                const wrap = h("div", "vbar " + cls), fill = h("i"), lab = h("span");
+                wrap.style.left = x + "px"; fill.style.height = hpx + "px"; lab.style.bottom = hpx + 10 + "px";
+                wrap.append(fill, lab); body.append(wrap);
+                return { wrap, fill, lab };
+              };
+              const b1 = bar(302, "base", v.a.bar), b2 = bar(752, "", v.b.bar);
+              b1.lab.textContent = v.a.label; b2.lab.textContent = v.b.label;
+              tl.fromTo([c1, b1.wrap], { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, first);
+              tl.fromTo(b1.fill, { scaleY: 0 }, { scaleY: 1, duration: 0.7, ease: "power3.out" }, first + 0.1);
+              tl.fromTo(c2, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, v.b.show == null ? first + 0.5 : v.b.show);
+              tl.fromTo(b2.wrap, { opacity: 0 }, { opacity: 1, duration: 0.2 }, v.b.at - 0.05);
+              tl.fromTo(b2.fill, { scaleY: 0 }, { scaleY: 1, duration: 1.0, ease: "power3.out" }, v.b.at);
+              (v.chips || []).forEach((c, ci) => {
+                const chip = h("div", "kchip"), edge = h("div", "edge");
+                chip.style.left = 36 + ci * 302 + "px";
+                chip.append(edge, h("b", "", c.value), h("span", "", c.label));
+                body.append(chip);
+                tl.fromTo(chip, { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.42, ease: "power3.out" }, c.at);
+                tl.fromTo(edge, { opacity: 0 }, { opacity: 1, duration: 0.3 }, c.at + 0.05);
+                if (ci + 1 < v.chips.length) tl.to(edge, { opacity: 0, duration: 0.3 }, v.chips[ci + 1].at);
+              });
+            } else if (v.type === "people") {
+              const cols = v.cols || 6, n = v.count || 12;
+              for (let k = 0; k < n; k++) {
+                const per = h("div", "per"), head = h("i"), bod = h("b");
+                per.style.left = 60 + (k % cols) * 144 + "px"; per.style.top = 20 + Math.floor(k / cols) * 158 + "px";
+                per.append(head, bod); body.append(per);
+                tl.fromTo(per, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, first + k * 0.035);
+                if (k % (v.every || 3) === 0) tl.to([head, bod], { backgroundColor: "#f74d21", duration: 0.35, ease: "sine.out" }, v.markAt + Math.floor(k / (v.every || 3)) * 0.09);
+              }
+              const lab = h("div", "plabel");
+              lab.append(h("em", "", v.labelEm + " "), document.createTextNode(v.label));
+              body.append(lab);
+              tl.fromTo(lab, { opacity: 0 }, { opacity: 1, duration: 0.35 }, v.labelAt == null ? v.markAt + 0.3 : v.labelAt);
+            } else if (v.type === "receipts") {
+              if (v.tag) { const tg = h("div", "rtag", v.tag); body.append(tg); tl.fromTo(tg, { opacity: 0 }, { opacity: 1, duration: 0.3 }, first); }
+              (v.items || []).forEach((it) => {
+                const r = h("div", "rcpt");
+                r.style.left = it.x + "px"; r.style.top = it.y + "px"; r.style.width = it.w + "px";
+                r.append(document.createTextNode(it.head), h("hr"), h("b", "", it.value));
+                for (let k = 0; k < (it.lines || 0); k++) { const ln = h("u"); ln.style.width = 60 + ((k * 37) % 40) + "%"; r.append(ln); }
+                r.append(h("hr"), document.createTextNode(it.foot || ""));
+                body.append(r);
+                gsap.set(r, { rotation: it.rot || 0 });
+                tl.fromTo(r, { opacity: 0, clipPath: "inset(0% 0% 100% 0%)" }, { opacity: 1, clipPath: "inset(0% 0% -10% 0%)", duration: it.lines > 2 ? 1.0 : 0.6, ease: "power2.out" }, it.at);
+              });
+            } else if (v.type === "stores") {
+              const shops = (v.shops || []).map((sh, k) => {
+                const card = h("div", "shop");
+                card.style.left = 30 + k * 316 + "px";
+                card.append(h("div", "nm2", sh.name));
+                (sh.lines || []).forEach(([label, w]) => { const ln = h("div", "ln", label), barEl = h("u"); barEl.style.width = w + "%"; ln.append(barEl); card.append(ln); });
+                body.append(card);
+                tl.fromTo(card, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, (sh.at == null ? first : sh.at) + k * 0.08);
+                return card;
+              });
+              const scan = h("div", "scan");
+              body.append(scan);
+              tl.fromTo(scan, { opacity: 0, x: -150 }, { opacity: 1, x: 420, duration: 0.5, ease: "none" }, v.scanAt);
+              tl.to(scan, { x: 990, opacity: 0, duration: 0.5, ease: "none" }, v.scanAt + 0.5);
+              const win2 = shops[v.pick || 0];
+              if (win2) {
+                const ring = h("div", "pick"), badge = h("div", "badge", v.pickText || "picked");
+                win2.append(ring, badge);
+                tl.fromTo([ring, badge], { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "sine.out" }, v.pickAt);
+                shops.forEach((c, k) => { if (c !== win2) tl.to(c, { opacity: 0.45, duration: 0.3 }, v.pickAt); });
+              }
+              if (v.chip) { const sc = h("div", "schip", v.chip); body.append(sc); tl.fromTo(sc, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.35 }, v.chipAt == null ? v.pickAt + 0.2 : v.chipAt); }
+            } else if (v.type === "quote") {
+              const card = h("div", "qcard"), text = h("div", "qtext");
+              card.append(h("span", "qmark", "“"));
+              v.text.split("*").forEach((part, k) => text.append(k % 2 ? h("em", "", part) : document.createTextNode(part)));
+              card.append(text, h("div", "qby", v.by || ""));
+              body.append(card);
+              fitHeight(text, 272, 30);
+              tl.fromTo(card, { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, v.showAt == null ? first - 0.1 : v.showAt);
+            } else if (v.type === "donut") {
+              const ring = h("div", "donut"), hole = h("div", "hole", "0%"), cap = h("div", "dcap");
+              ring.append(hole);
+              cap.append(h("b", "", v.label), h("span", "", v.caption || ""));
+              body.append(ring, cap);
+              fitHeight(cap, 340, 30, cap.querySelector("b"));
+              tl.fromTo(ring, { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }, first - 0.1);
+              const proxy = { v: 0 };
+              tl.fromTo(ring, { "--p": 0 }, { "--p": v.pct, duration: 1.1, ease: "power2.inOut" }, v.fillAt);
+              tl.to(proxy, { v: v.pct, duration: 1.1, ease: "power2.inOut", onUpdate: () => (hole.textContent = Math.round(proxy.v) + "%") }, v.fillAt);
+              tl.fromTo(cap, { opacity: 0, x: 16 }, { opacity: 1, x: 0, duration: 0.4, ease: "power2.out" }, v.capAt == null ? v.fillAt + 0.3 : v.capAt);
+            } else if (v.type === "timeline") {
+              const line = h("div", "tline"), fill = h("b", "tfill");
+              line.append(fill); body.append(line);
+              const nodes = v.nodes || [], n = nodes.length;
+              tl.fromTo(line, { opacity: 0 }, { opacity: 1, duration: 0.3 }, first - 0.1);
+              gsap.set(fill, { scaleX: 0 });
+              nodes.forEach((nd, k) => {
+                const frac = n > 1 ? k / (n - 1) : 0.5, x = 100 + frac * 760;
+                const dot = h("div", "tnode", String(k + 1)), lab = h("div", "tlab", nd.title);
+                dot.style.left = x - 34 + "px";
+                const lw = n > 1 ? Math.min(290, 920 / n - 12) : 290;  // never wider than its share of the line
+                lab.style.width = lw + "px";
+                lab.style.left = Math.max(10, Math.min(950 - lw, x - lw / 2)) + "px";
+                lab.append(h("small", "", nd.sub || ""));
+                body.append(dot, lab);
+                fitWidth(lab, 24);
+                fitHeight(lab, 270, 24);
+                tl.fromTo(dot, { opacity: 0 }, { opacity: 1, duration: 0.3 }, first + k * 0.08);
+                tl.fromTo(lab, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, nd.at);
+                tl.to(dot, { backgroundColor: "#f74d21", duration: 0.3 }, nd.at);
+                tl.to(fill, { scaleX: frac, duration: 0.6, ease: "power2.inOut" }, nd.at - 0.2);
+              });
+            } else if (v.type === "cards") {
+              const cards = v.cards || [], n = cards.length, w = n === 2 ? 438 : n === 3 ? 286 : 880, gap = 14;
+              cards.forEach((c, k) => {
+                const card = h("div", "ecard"), ring = h("div", "ring");
+                card.style.left = 30 + k * (w + gap) + "px"; card.style.width = w + "px";
+                card.append(ring, h("div", "hd", c.head || ""), h("div", "tt", c.title));
+                (c.lines || []).forEach((ln) => card.append(h("div", "ln", ln)));
+                if (n === 3) card.querySelector(".tt").style.fontSize = "36px";
+                body.append(card);
+                card.style.height = "326px"; card.style.overflow = "visible";
+                const tt = card.querySelector(".tt");
+                tt.style.overflowWrap = "break-word";
+                fitWidth(tt, 24);
+                let guard = 0;
+                while (card.scrollHeight > 327 && guard++ < 20) {
+                  tt.style.fontSize = Math.max(24, px(tt) - 2) + "px";
+                  card.querySelectorAll(".ln").forEach((l) => (l.style.fontSize = Math.max(20, px(l) - 1) + "px"));
+                }
+                tl.fromTo(card, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.42, ease: "power2.out" }, c.at == null ? first + k * 0.1 : c.at);
+                if (c.hotAt != null) tl.fromTo(ring, { opacity: 0 }, { opacity: 1, duration: 0.3 }, c.hotAt); else gsap.set(ring, { opacity: 0 });
+              });
+              if (v.link) {
+                const link = h("div", "elink");
+                v.link.text.split("*").forEach((part, k) => link.append(k % 2 ? h("em", "", part) : document.createTextNode(part)));
+                body.append(link);
+                tl.fromTo(link, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, v.link.at);
+              }
+            } else if (v.type === "duplex") {
+              (v.lanes || []).forEach((ln, k) => {
+                const lane = h("div", "lane"), strip = h("div", "strip");
+                lane.style.top = 22 + k * 166 + "px";
+                lane.append(h("div", "lname", ln.name));
+                for (let b = 0; b < 170; b++) {
+                  const bar = h("i");
+                  bar.style.height = 14 + ((b * (k ? 53 : 37) + (b % 7) * 11) % 74) + "px";
+                  bar.style.background = ln.color || (k ? "#f74d21" : "#6f8bff");
+                  strip.append(bar);
+                }
+                lane.append(strip); body.append(lane);
+                tl.fromTo(lane, { opacity: 0 }, { opacity: 1, duration: 0.3 }, first + k * 0.1);
+                gsap.set(strip, { opacity: 0.16 });
+                let x = 0;
+                (ln.on || []).forEach(([a, b]) => {
+                  const dist = Math.min(2100 - Math.abs(x), (b - a) * 190);
+                  tl.to(strip, { opacity: 1, duration: 0.18 }, a);
+                  tl.to(strip, { x: x - dist, duration: b - a, ease: "none" }, a);
+                  tl.to(strip, { opacity: 0.16, duration: 0.18 }, b);
+                  x -= dist;
+                });
+              });
+              (v.bubbles || []).forEach((bb) => {
+                const el2 = h("div", "dbub", bb.text);
+                el2.style.left = bb.x + "px"; el2.style.top = bb.y + "px";
+                body.append(el2);
+                tl.fromTo(el2, { opacity: 0, y: 12, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.4, ease: "power3.out" }, bb.at);
+                if (bb.until != null) tl.to(el2, { opacity: 0, duration: 0.25 }, bb.until);
+              });
+              if (v.note) {
+                const note = h("div", "dnote");
+                note.append(document.createTextNode(v.note[0] + " "), h("b", "", v.note[1] || ""));
+                body.append(note);
+                tl.fromTo(note, { opacity: 0 }, { opacity: 1, duration: 0.35 }, v.noteAt == null ? first + 0.5 : v.noteAt);
+              }
+            }
+          });
+        });
+
+        // ---- the window frame hops on every chapter change and leaves for the outro
+        chapters.forEach((ch, i) => {
+          if (i === 0) return;
+          if (ch.outro) tl.to(win, { opacity: 0, y: -30, duration: 0.4, ease: "power2.inOut" }, ch.start - 0.05);
+        });
+
+        // ---- outro wordmark
+        const outroCh = chapters.find((c) => c.outro);
+        const outro = document.getElementById("outro");
+        if (outroCh && outroCh.box) {
+          // an open question: an empty comment box with a blinking cursor, waiting for the viewer's answer
+          const box = h("div", "cbox"), ph = h("span", "cph", outroCh.box), caret = h("span", "caret");
+          box.append(caret, ph);
+          const fl = h("span", "follow", outroCh.follow || "comment below ↓"), brand = h("span", "obrand", "BYTE SIZED AI NEWS");
+          outro.append(box, fl, brand);
+          gsap.set(outro, { opacity: 0 });
+          tl.set(outro, { opacity: 1 }, outroCh.start + 0.1);
+          tl.fromTo(box, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, outroCh.boxAt);
+          const blinks = Math.max(1, Math.floor((END - outroCh.boxAt) / 0.5));
+          tl.fromTo(caret, { opacity: 1 }, { opacity: 0, duration: 0.25, ease: "steps(1)", yoyo: true, repeat: blinks * 2 - 1, repeatDelay: 0.25 }, outroCh.boxAt + 0.4);
+          tl.fromTo(fl, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.42, ease: "power3.out" }, outroCh.boxAt + 0.35);
+          tl.fromTo(brand, { opacity: 0 }, { opacity: 1, duration: 0.4 }, outroCh.boxAt + 0.5);
+        } else if (outroCh && outroCh.options) {
+          // the ending asks a question; the answer choices are what viewers type in the comments
+          const row = h("div", "opts"), fl = h("span", "follow", outroCh.follow || "comment below"), brand = h("span", "obrand", "BYTE SIZED AI NEWS");
+          outroCh.options.forEach((o, k) => {
+            const c = h("span", "opt", o);
+            row.append(c);
+            tl.fromTo(c, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.42, ease: "power3.out" }, outroCh.optionsAt + k * 0.14);
+          });
+          outro.append(row, fl, brand);
+          gsap.set(outro, { opacity: 0 });
+          tl.set(outro, { opacity: 1 }, outroCh.start + 0.1);
+          tl.fromTo(fl, { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.42, ease: "power3.out" }, outroCh.followAt || outroCh.optionsAt + 0.5);
+          tl.fromTo(brand, { opacity: 0 }, { opacity: 1, duration: 0.4 }, outroCh.optionsAt + 0.2);
+        } else if (outroCh) {
+          const w1 = h("span", "word", "Byte Sized"), w2 = h("span", "serif", "AI News"), fl = h("span", "follow", outroCh.follow || "Follow for more");
+          outro.append(w1, w2, fl);
+          gsap.set(outro, { opacity: 0 });
+          tl.set(outro, { opacity: 1 }, outroCh.start + 0.2);
+          tl.fromTo(w1, { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.3, ease: "bs.out" }, outroCh.start + 0.22);
+          tl.fromTo(w2, { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.3, ease: "bs.out" }, outroCh.start + 0.34);
+          tl.fromTo(fl, { opacity: 0, scale: 0.88 }, { opacity: 1, scale: 1, duration: 0.45, ease: "power3.out" }, outroCh.followAt || outroCh.start + 0.8);
+        } else gsap.set(outro, { opacity: 0 });
+
+        // ---- narrator: poses stacked, one shown at a time
+        const av = story.avatar || { poses: [], actions: [] };
+        const holder = document.getElementById("av-breathe");
+        const poseEls = av.poses.map((p) => {
+          const wrap = h("div", "pose");
+          const img = h("img");
+          img.src = "assets/" + p.src;
+          wrap.append(img);
+          const lids = (p.eyes || []).map((e) => {
+            const lid = h("div", "lid");
+            lid.style.left = e.x - e.w / 2 + "%"; lid.style.top = e.y - e.h / 2 + "%";
+            lid.style.width = e.w + "%"; lid.style.height = e.h + "%";
+            lid.style.background = e.skin;
+            const svg = document.createElementNS(NS, "svg");
+            svg.setAttribute("viewBox", "0 0 100 100"); svg.setAttribute("preserveAspectRatio", "none");
+            const arc = document.createElementNS(NS, "path");
+            arc.setAttribute("d", "M 6 52 Q 50 86 94 52"); arc.setAttribute("fill", "none");
+            arc.setAttribute("stroke", "#1b120c"); arc.setAttribute("stroke-width", "12"); arc.setAttribute("stroke-linecap", "round");
+            svg.append(arc); lid.append(svg); wrap.append(lid);
+            gsap.set(lid, { rotation: e.rot || 0 });
+            return lid;
+          });
+          wrap.style.left = (p.dx || 0) + "%";
+          wrap.style.top = (p.dy || 0) + "%";
+          wrap.style.right = "auto"; wrap.style.bottom = "auto"; wrap.style.width = "100%"; wrap.style.height = "100%";
+          holder.append(wrap);
+          gsap.set(wrap, { scaleX: p.flip ? -1 : 1 });
+          lids.forEach((l) => gsap.set(l, { opacity: 0 }));
+          return { wrap, lids };
+        });
+        const hop = document.getElementById("av-hop"), talk = document.getElementById("av-talk"), pos = document.getElementById("av-pos"), emph = document.getElementById("av-emph");
+        let shown = av.first || 0, z = 1;
+        poseEls.forEach((p, k) => gsap.set(p.wrap, { opacity: k === shown ? 1 : 0 }));
+        tl.fromTo(pos, { y: 520 }, { y: 0, duration: 0.9, ease: "power3.out" }, 0.05);
+        // a change of pose: the new drawing dissolves in over the old one while he dips slightly and settles;
+        // heads are lined up between drawings (pose.dx/dy), so only the arms and the look change
+        (av.actions || []).slice().sort((a, b) => a.at - b.at).forEach((a) => {
+          const t = Math.max(0.2, a.at);
+          if (a.pose == null || a.pose === shown || !poseEls[a.pose]) return;
+          tl.set(poseEls[a.pose].wrap, { zIndex: ++z }, t - 0.01);
+          // the new drawing fades in on top while the old one stays solid underneath, so he is never see-through
+          tl.to(poseEls[a.pose].wrap, { opacity: 1, duration: 0.15, ease: "sine.inOut" }, t);
+          tl.set(poseEls[shown].wrap, { opacity: 0 }, t + 0.15);
+          tl.to(hop, { y: 9, scale: 0.986, duration: 0.12, ease: "sine.in" }, t - 0.08);
+          tl.to(hop, { y: 0, scale: 1, duration: 0.5, ease: "power2.out" }, t + 0.04);
+          shown = a.pose;
+        });
+        // camera: where he stands and how close
+        (av.moves || []).forEach((m) => {
+          tl.to(pos, { x: m.x || 0, y: m.y || 0, scale: m.scale || 1, rotation: m.rot || 0, duration: m.dur || 0.9, ease: "sine.inOut" }, m.at);
+        });
+        // idle: a slow sway and bob that never stop, instead of a nod on every word
+        const sways = Math.max(1, Math.floor(END / 2.3)), bobs = Math.max(1, Math.floor(END / 1.7));
+        tl.fromTo(talk, { rotation: -0.5 }, { rotation: 0.5, duration: 2.3, ease: "sine.inOut", yoyo: true, repeat: sways - 1 }, 0);
+        tl.fromTo(document.getElementById("av-bob"), { y: 0 }, { y: -5, duration: 1.7, ease: "sine.inOut", yoyo: true, repeat: bobs - 1 }, 0);
+        // emphasis: a soft lift on the words that matter, never two close together
+        let lastLift = -9;
+        (av.strong || []).forEach((k) => {
+          const t = (av.words || [])[k];
+          if (t == null || t - lastLift < 1.1 || t > END - 1) return;
+          lastLift = t;
+          tl.to(emph, { y: -10, scale: 1.012, duration: 0.26, ease: "sine.out" }, t - 0.06);
+          tl.to(emph, { y: 0, scale: 1, duration: 0.5, ease: "sine.inOut" }, t + 0.2);
+        });
+        // breathing
+        const breaths = Math.max(1, Math.floor(END / 1.4));
+        tl.fromTo(holder, { scaleY: 1 }, { scaleY: 1.012, duration: 1.4, ease: "sine.inOut", yoyo: true, repeat: breaths - 1 }, 0);
+        // blinking: lids close for about three frames
+        (av.blinks || []).forEach((t) => {
+          poseEls.forEach((p) => p.lids.forEach((l) => { tl.set(l, { opacity: 1 }, t); tl.set(l, { opacity: 0 }, t + 0.11); }));
+        });
+        // reaction marks above his head: one node per mark, so any frame can be drawn on its own
+        (av.marks || []).forEach((m) => {
+          const mark = h("div", "mark", m.text);
+          pos.append(mark);
+          tl.fromTo(mark, { opacity: 0, scale: 0.8, y: 16, rotation: 6 }, { opacity: 1, scale: 1, y: 0, rotation: 6, duration: 0.4, ease: "power3.out" }, m.at);
+          tl.to(mark, { opacity: 0, y: -10, duration: 0.25, ease: "sine.in" }, m.at + (m.hold || 1.0));
+        });
+
+        tl.set({}, {}, END);
+        window.__timelines["main"] = tl;
+      }
+      document.fonts.ready.then(build);
+    </script>
+  </body>
+</html>

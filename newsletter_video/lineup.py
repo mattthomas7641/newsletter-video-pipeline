@@ -34,7 +34,7 @@ LINEUP_VERSION = 1
 MAX_TOTAL = 20
 MAX_BATCHES = 10
 DEFAULT_TOTAL = 10
-STYLES = ("explainer", "avatar", "avx")  # avx: the avatar explainer (avx_builder.py)
+STYLES = ("explainer", "avatar", "avx", "beat")  # avx: the avatar explainer; beat: the deep dive (beat_builder.py)
 ACCENT_MODES = ("one", "alternate", "random")
 ORDERS = ("interleave", "sequential")
 FILE_NAME = "lineup.json"
@@ -122,7 +122,7 @@ def validate_batch(raw: Any, i: int, characters: set[str] | None, errors: list[s
         if mode != "one" and len(palette) < 2:
             errors.append(f"{where}: {mode} colours need a palette of at least 2 colours")
         out["palette"] = palette
-        out["character"] = _character(raw, where, characters, errors) if style == "avx" else ""
+        out["character"] = _character(raw, where, characters, errors) if style in ("avx", "beat") else ""
         out["background"] = ""
     else:
         out["character"] = _character(raw, where, characters, errors)

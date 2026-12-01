@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator, Mapping
 
 LOOK_VERSION = 1
-STYLES = ("avatar", "explainer", "avx")  # avx: the avatar explainer (avx_builder.py)
+STYLES = ("avatar", "explainer", "avx", "beat")  # avx: the avatar explainer; beat: the deep dive (beat_builder.py)
 # "cinematic" is the explainer's dark look family (near-black ground, glow
 # accents, grid floor, vignette, grain); a recipe with `look: cinematic`
 # selects it on its own, so the theme field only needs it for an explicit choice.

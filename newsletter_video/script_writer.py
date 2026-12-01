@@ -95,6 +95,8 @@ class Script:
     # The fact check's compact record (factcheck.record): verdicts, evidence per line, repairs. Stored in the
     # sidecar and the plan entry so the owner can see why a video was accepted. None when it never ran.
     fact_check: dict | None = field(default=None, repr=False)
+    # The deep dive's plan (beat_writer.py: {"style": "beat", "spec": ...}). None for the other formats.
+    beat_plan: dict | None = field(default=None, repr=False)
 
     @property
     def narration(self) -> str:
@@ -909,6 +911,15 @@ def build_scripts(editions: list[Edition], n_videos: int | None = None,
         must_cover.set_day(llm_candidates, n_videos, importance=JEV_IMPORTANCE)
     from .explainer_builder import explainer_mode, video_style  # VIDEO_STYLE=explainer: scene plans, see explainer_writer
 
+    if video_style() == "beat":  # the deep dive: one story per video, written by Haiku (beat_writer)
+        from .avx_writer import heuristic_avx_scripts
+        from .beat_writer import llm_beat_scripts
+
+        scripts = with_refill("beat", lambda pool, n, done, notes=None: llm_beat_scripts(pool, n, done, notes),
+                              llm_candidates, n_videos) if llm_candidates else None
+        if scripts is not None:  # Claude ran; an empty list means every video was dropped, not a fallback
+            return scripts
+        return heuristic_avx_scripts(_heuristic_scripts(editions, candidates, n_videos))
     if video_style() == "avx":  # the avatar explainer: scene lists, see avx_writer
         from .avx_writer import heuristic_avx_scripts, llm_avx_scripts, middle_sequence
 
