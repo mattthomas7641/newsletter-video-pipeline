@@ -113,3 +113,17 @@ def test_alignment_times_original_words_when_the_respelling_changes_the_word_cou
     assert [w for w, _ in per_line[1]] == ["and", "SaaS", "got", "4x", "cheaper"]
     times = dict(per_line[0] + per_line[1])
     assert times["$11B"] == 0.9 and times["SaaS"] == 2.2 and times["4x"] == 2.8 and times["cheaper"] == 3.3
+
+
+def test_initials_with_dots_are_said_in_one_breath():
+    from newsletter_video.pronounce import speakable
+    assert speakable("They show how the U.S. ended up owning it.") == "They show how the U-S ended up owning it."
+    assert speakable("It is owned by the U.S. The board agreed.") == "It is owned by the U-S. The board agreed."
+    assert speakable("The U.K. and the E.U. disagree.") == "The U-K and the E-U disagree."
+    assert speakable("Paid by the U.S.") == "Paid by the U-S."
+    assert speakable("Kokoro reads e.g. as for example") == "Kokoro reads for example as for example"  # lower case untouched
+
+
+def test_initials_keep_caption_alignment():
+    from newsletter_video.pronounce import spoken_words
+    assert spoken_words("how the U.S. ended") == [(0, "how"), (1, "the"), (2, "U-S."), (3, "ended")]
