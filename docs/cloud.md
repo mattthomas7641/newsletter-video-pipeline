@@ -15,14 +15,18 @@ Cloud Scheduler (noon, your time zone)
 
 ## What is running now
 
-As of November 2026 the live job runs the
+As of December 2026 the live job runs the
 [`deploy/must-cover`](https://github.com/mattthomas7641/newsletter-video-pipeline/tree/deploy/must-cover) branch, not
 `main`. The job is pinned to an image digest built from that branch.
 
 What that branch does differently from `main`:
 
-- It keeps the original writer prompt, which costs about $0.14 a video instead of $0.22.
-- Stories that Jev marks as need-to-know are written first, and a dropped one is retried once.
+- Videos are deep dives (`VIDEO_STYLE=beat`): one story per video, under a minute, written by Claude Haiku from the
+  full article and checked by Claude Sonnet for claims the article does not support. About 4 to 5 cents a video.
+- When an article is paywalled, the writer gets reporting on the same news from a fixed list of trusted publishers,
+  found with web search (`research.py`, about 3 cents a story).
+- Stories that Jev marks as need-to-know are written first, and a dropped one is retried once. Two stories about the
+  same news become one video.
 - Each run sets the thumbnails again about 15 minutes after its last upload, because YouTube ignores one set on a Short
   that was just uploaded. The next day's run retries any that were missed.
 - The container runs as a non-root user.
