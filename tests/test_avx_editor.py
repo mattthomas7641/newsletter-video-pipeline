@@ -250,3 +250,26 @@ def test_an_accuracy_flag_that_survives_the_rewrite_still_drops_the_video(monkey
 
 def test_a_rewrite_the_editor_clears_ships_as_before(monkeypatch):
     assert len(_critic_pass_with(monkeypatch, {0: ["scene 1 (opaque): x"]}, {})) == 1
+
+
+def test_many_flagged_videos_are_rewritten_in_calls_of_four_not_one_oversized_call(monkeypatch):
+    """2026-11-23 and 2026-11-26: ten-plus rewrites in one call ran past the output limit and were all thrown away."""
+    import json
+    import threading
+
+    prompts, lock = [], threading.Lock()
+
+    def writer(user):
+        with lock:
+            prompts.append(user)
+        return {"videos": json.loads(user.split("The flagged videos as you wrote them:\n")[1])}
+
+    monkeypatch.setattr(w, "_call_writer", writer)
+    accepted = [({**copy.deepcopy(VIDEO), "title": f"Video {i}", "story_ids": [i]}, SCENES) for i in range(10)]
+    reviews = {i: [f"scene 2 (unclear): note {i}"] for i in range(10)}
+    out = w._rewrite_flagged("write", accepted, list(range(10)), reviews, [])
+    assert [v["title"] for v in out] == [f"Video {i}" for i in range(10)]  # one rewrite each, in the flagged order
+    assert sorted(p.count('"title"') for p in prompts) == [2, 4, 4]
+    assert sorted(int(p.split("Return exactly ")[1].split(" ")[0]) for p in prompts) == [2, 4, 4]
+    assert all("rewritten in parallel" in p for p in prompts)
+    assert all(p.count("note ") == p.count('"title"') for p in prompts)  # each call carries only its own notes

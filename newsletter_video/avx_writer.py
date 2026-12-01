@@ -1257,6 +1257,37 @@ def critique(videos: list[tuple[str, list[dict], str]]) -> dict[int, list[str]] 
 _POLISH_ONLY = re.compile(r"^\s*scene \d+ \((opaque|unclear|repetitive|weak_hook)\)")
 
 
+def _rewrite_flagged(user: str, accepted: list[tuple[dict, list[dict]]], flagged: list[int],
+                     reviews: dict[int, list[str]], keep_shapes: list) -> list[dict | None]:
+    """The editor's rewrites, one per flagged video in `flagged` order (None where the writer gave none), asked for
+    in parallel calls of at most AVX_VIDEOS_PER_CALL videos. One call for every flagged video ran past the output
+    limit when ten or more were flagged (2026-11-23, 2026-11-26): the whole answer was thrown away, paid for, and
+    every flagged video was dropped."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    groups = [flagged[k:k + AVX_VIDEOS_PER_CALL] for k in range(0, len(flagged), AVX_VIDEOS_PER_CALL)]
+    parallel = (" Other flagged videos are being rewritten in parallel, so prefer less common shapes."
+                if len(groups) > 1 else "")
+
+    def rewrite(group: list[int]) -> list[dict | None]:
+        notes = "\n".join(f"- video {n + 1} ({str(accepted[i][0].get('title', ''))[:60]!r}):\n  "
+                          + "\n  ".join(reviews[i]) for n, i in enumerate(group))
+        prompt = (user + "\n\nAn editor reviewed some of the videos you wrote and flagged these problems:\n" + notes
+                  + "\n\nRewrite ONLY these flagged videos so a first-time viewer follows every line, fixing every "
+                  "problem listed (you may pick a different, richer story from the list if the story was too thin), "
+                  "and keep every rule of the brief (the hook's on-screen lines are its own spoken words, the caps, "
+                  "only the story's numbers). "
+                  f"Return exactly {len(group)} videos, in the order listed above. Do not reuse these middle scene "
+                  "sequences, which other videos already use: "
+                  + ("; ".join(" -> ".join(x) for x in keep_shapes) or "none") + "." + parallel
+                  + "\n\nThe flagged videos as you wrote them:\n" + json.dumps([accepted[i][0] for i in group]))
+        data = _call_writer(prompt)
+        return factcheck.align_rewrites([accepted[i][0] for i in group], list((data or {}).get("videos") or []))
+
+    with ThreadPoolExecutor(max_workers=min(3, len(groups))) as pool:
+        return [video for part in pool.map(rewrite, groups) for video in part]
+
+
 def _critic_pass(user: str, accepted: list[tuple[dict, list[dict]]], candidates: list[Story]) -> list[tuple[dict, list[dict]]]:
     """The editor reads every accepted video; a flagged one gets ONE rewrite with the editor's reasons, is
     validated and reviewed again, and is dropped if it is still flagged (never shipped)."""
@@ -1282,10 +1313,9 @@ def _critic_pass(user: str, accepted: list[tuple[dict, list[dict]]], candidates:
               f"Return exactly {len(flagged)} videos, in the order listed above. Do not reuse these middle scene "
               "sequences, which other videos already use: " + ("; ".join(" -> ".join(x) for x in keep_shapes) or "none")
               + ".\n\nThe flagged videos as you wrote them:\n" + json.dumps([accepted[i][0] for i in flagged]))
-    data = _call_writer(repair)
+    rewrites = _rewrite_flagged(user, accepted, flagged, reviews, keep_shapes)
     fixed: dict[int, tuple[dict, list[dict]]] = {}
     invalid: dict[int, list[str]] = {}
-    rewrites = factcheck.align_rewrites([accepted[i][0] for i in flagged], list((data or {}).get("videos") or []))
     for n, i in enumerate(flagged):
         if rewrites[n] is None:
             continue
