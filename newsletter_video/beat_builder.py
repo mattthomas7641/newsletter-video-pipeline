@@ -288,6 +288,18 @@ def avatar_assets(assets: Path) -> dict:
     return {"poses": poses, "pose": pose}
 
 
+def _set_duration(work_dir: Path, seconds: float) -> None:
+    """Fixes the video's length on the root. Without it the renderer runs to the end of the longest animation: the
+    narrator's idle sway and the comment-box cursor loop past the voice, which made 2026-12-01's test videos about 3s
+    longer than planned (60.5s instead of 58)."""
+    index = work_dir / "index.html"
+    html = index.read_text()
+    root = '<div id="root" data-composition-id="main" data-start="0"'
+    if root not in html:
+        raise RuntimeError("deep-dive template: root element not found")
+    index.write_text(html.replace(root, f'{root} data-duration="{seconds:.3f}"', 1))
+
+
 def build_beat(spec: dict, stories, out_path: Path, work_dir: Path, *, render_video: bool = True, crf: str = "20",
                audio_out: Path | None = None, log_path: Path | None = None) -> dict:
     """Voices the plan (a sentence at a time), builds the payload and renders. Returns timing info."""
@@ -318,21 +330,28 @@ def build_beat(spec: dict, stories, out_path: Path, work_dir: Path, *, render_vi
 
         # Kokoro's speed setting does not shorten the audio in proportion (and the pauses
         # don't shrink), so re-voice until it fits, aiming a second under the limit.
-        speed = base_speed()
+        # The even-pacing pass can slow sentences back down at a higher speed, so keep the shortest take.
+        speed, best = base_speed(), (length, base_speed())
         for _ in range(REVOICE_TRIES):
             if length <= MAX_SECONDS - TAIL or speed >= MAX_SPEED:
                 break
             speed = min(speed * length / (MAX_SECONDS - TAIL - 1.0), MAX_SPEED)
             log.info("Deep dive: %.1fs of narration, re-voicing at speed %.2f", length, speed)
             per_line, length = _voice_scenes(scenes, raw, work_dir, speed)
+            if length < best[0]:
+                best = (length, speed)
+        if length > best[0] + 0.05:  # the last take came out longer than an earlier one: voice the best again
+            per_line, length = _voice_scenes(scenes, raw, work_dir, best[1])
+        log.info("Deep dive: %.1fs of narration at speed %.2f", length, best[1] if length <= best[0] + 0.05 else speed)
         if length > MAX_SECONDS - TAIL:
-            log.warning("Deep dive: still %.1fs of narration at speed %.2f (over %.0fs)", length, speed, MAX_SECONDS)
+            log.warning("Deep dive: still %.1fs of narration (over %.0fs)", length, MAX_SECONDS)
     if audio_out is not None:
         audio_out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(raw, audio_out)
     avatar = avatar_assets(assets)
     payload = build_payload(spec, stories, per_line, sentences, length, avatar)
     _pad_audio(raw, assets / "voice.wav", TAIL)
+    _set_duration(work_dir, payload["duration"])
     variables = work_dir / "story.json"
     variables.write_text(json.dumps({"story": json.dumps(payload)}))
     info = {"duration": payload["duration"], "payload": payload}
