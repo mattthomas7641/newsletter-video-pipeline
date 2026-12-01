@@ -29,7 +29,9 @@ reference voice for you.
 from __future__ import annotations
 
 import glob
+import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +39,8 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 DEFAULT_SAY_VOICE = "Samantha"  # any voice from `say -v ?`
 DEFAULT_KOKORO_VOICE = "af_heart"
@@ -90,9 +94,53 @@ KOKORO_VOICES = KOKORO_DIR / "voices" / "voices-v1.0.bin"
 _kokoro_model = None
 
 
+# Even pacing. Kokoro speaks a short line about 20% faster than a long one at the same speed setting, and puts
+# almost no pause (0.03s measured) between two sentences voiced together, so a question ran straight into its
+# answer (2026-11-30: "What did they buy? Mostly retail."). So each sentence is voiced on its own, re-voiced
+# slower when it came out rushed, and joined with a fixed pause. KOKORO_EVEN_PACE=0 turns it off.
+KOKORO_PACE = 13.6  # speech sounds per second at speed 1.0: the median of long lines (12.2 to 14.7 measured)
+PACE_LIMIT = 1.10  # a sentence faster than this share of the target is re-voiced slower; slow ones are left alone
+# (a line full of numbers is slow because its words are long, and speeding it up would only make it harder to follow)
+SENTENCE_PAUSE = 0.30  # seconds of silence between sentences of one line
+QUESTION_PAUSE = 0.45  # ...and after a question, so the answer lands
+_ABBREVIATION = re.compile(r"(?:\b(?:[A-Za-z]\.){2,}|\b(?:Mr|Mrs|Ms|Dr|Inc|Corp|Co|Ltd|vs|St|No|Jr|Sr|Gen|Sen|Rep|Gov|Prof)\.)$")
+
+
+def even_pace_enabled() -> bool:
+    return os.environ.get("KOKORO_EVEN_PACE", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def split_sentences(text: str) -> list[str]:
+    """The sentences of a spoken line. A full stop inside an abbreviation or initials ("U.S.", "Inc.") or before
+    a lower-case word does not end one, and a one-word sentence stays with its neighbour."""
+    parts, start = [], 0
+    for m in re.finditer(r"[.!?][\"')\]]?\s+(?=[A-Z0-9\"'(\[$])", text):
+        piece = text[start:m.end()].strip()
+        if _ABBREVIATION.search(piece.rstrip("\"')]")):
+            continue
+        parts.append(piece)
+        start = m.end()
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    merged: list[str] = []
+    for piece in parts:
+        if merged and (len(piece.split()) < 2 or len(merged[-1].split()) < 2):
+            merged[-1] = f"{merged[-1]} {piece}"
+        else:
+            merged.append(piece)
+    return merged or [text]
+
+
+def _voiced_seconds(samples) -> float:
+    loud = np.flatnonzero(np.abs(samples) > 0.02 * (float(np.abs(samples).max()) or 1.0))
+    return float(loud[-1] - loud[0]) if len(loud) else 0.0
+
+
 def _kokoro_in_process(text: str, out_path: Path, voice: str, speed: float) -> None:
     """Same synthesis as `hyperframes tts`, but the model is loaded once per
-    run instead of once per line (saves ~6s of startup per spoken line)."""
+    run instead of once per line (saves ~6s of startup per spoken line), each sentence is voiced on its own at
+    an even pace, and sentences are joined with a fixed pause (see KOKORO_PACE)."""
     global _kokoro_model
     import soundfile
     from kokoro_onnx import Kokoro
@@ -101,19 +149,52 @@ def _kokoro_in_process(text: str, out_path: Path, voice: str, speed: float) -> N
         _kokoro_model = Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
     lang = "en-gb" if voice.startswith("b") else "en-us"
 
-    def create(value: str):
+    def create(value: str, at_speed: float):
         try:
-            return _kokoro_model.create(value, voice=voice, speed=speed, lang=lang)
+            return _kokoro_model.create(value, voice=voice, speed=at_speed, lang=lang)
         except IndexError:  # line too long for one pass: split at the space nearest the middle
             if len(value) < 2:
                 raise
             spaces = [i for i, c in enumerate(value) if c.isspace()] or [len(value) // 2]
             mid = min(spaces, key=lambda i: abs(i - len(value) // 2))
-            (left, rate), (right, _) = create(value[:mid]), create(value[mid:])
+            (left, rate), (right, _) = create(value[:mid], at_speed), create(value[mid:], at_speed)
             return np.concatenate([left, right]), rate
 
-    samples, rate = create(text)
-    soundfile.write(str(out_path), samples, rate)
+    def sounds_in(value: str) -> int:
+        """How many speech sounds the sentence has (0 when the model cannot say, e.g. a test stand-in)."""
+        try:
+            phonemes = _kokoro_model.tokenizer.phonemize(value, lang)
+        except Exception:  # noqa: BLE001 - pacing is a refinement; never fail the voice over it
+            return 0
+        return sum(1 for c in phonemes if (c.isalpha() or ord(c) > 200) and c not in "ˈˌː")
+
+    def evenly(value: str):
+        samples, rate = create(value, speed)
+        sounds, seconds = sounds_in(value), _voiced_seconds(samples) / rate
+        if sounds < 6 or seconds <= 0:
+            return samples, rate
+        target = KOKORO_PACE * speed
+        pace = sounds / seconds
+        if pace <= PACE_LIMIT * target:
+            return samples, rate
+        adjusted = max(speed * 0.8, speed * target * 1.03 / pace)
+        log.info("Kokoro: %r came out rushed (%.1f sounds/s, target %.1f): re-voiced at speed %.2f", value[:40],
+                 pace, target, adjusted)
+        return create(value, adjusted)
+
+    if not even_pace_enabled():
+        samples, rate = create(text, speed)
+        soundfile.write(str(out_path), samples, rate)
+        return
+    pieces, rate = [], None
+    sentences = split_sentences(text)
+    for k, sentence in enumerate(sentences):
+        samples, rate = evenly(sentence)
+        pieces.append(samples)
+        if k + 1 < len(sentences):
+            pause = QUESTION_PAUSE if sentence.rstrip("\"')]").endswith("?") else SENTENCE_PAUSE
+            pieces.append(np.zeros(int(pause * rate), dtype=samples.dtype))
+    soundfile.write(str(out_path), np.concatenate(pieces), rate)
 
 
 def _kokoro_backend(text: str, out_path: Path, speed: float | None = None, voice: str | None = None) -> Path:
