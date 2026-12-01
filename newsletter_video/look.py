@@ -292,7 +292,7 @@ def cinematic_requested(look: Mapping[str, Any] | None = None, environ: Mapping[
         resolved = dict(look) if look else look_from_env(environ)
     except LookError:
         return False
-    if resolved.get("style") in ("avatar", "avx"):
+    if resolved.get("style") in ("avatar", "avx", "beat"):
         return False
     if resolved.get("theme") == "cinematic":
         return True
@@ -313,6 +313,8 @@ def cinematic_requested(look: Mapping[str, Any] | None = None, environ: Mapping[
 
 def describe(look: Mapping[str, Any]) -> str:
     style = look.get("style", "?")
+    if style == "beat":
+        return "deep dive, " + (f"narrator {look['character']}" if look.get("character") else "default narrator")
     if style == "avx":  # the avatar explainer: a narrator, one plain ground (or the house rhythm) and an accent
         return ", ".join([
             "avatar explainer",
@@ -346,7 +348,7 @@ def world_of(look: Mapping[str, Any] | None = None, environ: Mapping[str, str] |
         resolved = dict(look) if look else look_from_env(environ)
     except LookError:
         return ""
-    if resolved.get("style") in ("avatar", "avx"):
+    if resolved.get("style") in ("avatar", "avx", "beat"):
         return ""
     try:
         from .looks import RECIPE_PREFIX, get_preset

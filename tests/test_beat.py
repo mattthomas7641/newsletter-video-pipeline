@@ -239,3 +239,27 @@ def test_video_style_beat_renders_with_the_deep_dive_builder(monkeypatch, tmp_pa
     out = video_builder._build_short(beat_writer.to_script(good_spec(), [story()]), tmp_path / "v.mp4", tmp_path / "a.wav",
                                      tmp_path, "", "seed")
     assert seen == [tmp_path / "v.mp4"] and out == tmp_path / "v.mp4"
+
+
+def test_a_deep_dive_lineup_writes_and_renders_deep_dives(monkeypatch):
+    """The live job reads its formats from lineup.json: a 'beat' batch must reach the deep-dive writer, not fall back
+    to the explainer (found before go-live on 2026-12-01)."""
+    import os
+    from datetime import date
+
+    from newsletter_video import lineup
+
+    raw = {"version": 1, "total": 3, "order": "interleave", "slots": {},
+           "batches": [{"count": 3, "style": "beat", "name": "Deep dive", "character": "puck"}]}
+    checked = lineup.validate(raw)
+    slots = lineup.expand(checked, date(2026, 12, 1))
+    assert [s["look"]["style"] for s in slots] == ["beat"] * 3 and slots[0]["label"] == "Deep dive"
+    seen = []
+
+    def build(editions, n_videos, exclude_titles):
+        seen.append((os.environ.get("VIDEO_STYLE"), n_videos))
+        return [beat_writer.to_script(good_spec(), [story(f"Story {k}")]) for k in range(n_videos)]
+
+    out = lineup.write_scripts(slots, date(2026, 12, 1), 3, [], set(), build)
+    assert seen == [("beat", 3)] and len(out) == 3 and all(s.look["style"] == "beat" for s in out)
+    assert lineup.format_label(out[0].lineup) .startswith("Deep dive")

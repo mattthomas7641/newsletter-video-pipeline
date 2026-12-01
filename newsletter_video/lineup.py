@@ -97,7 +97,7 @@ def validate_batch(raw: Any, i: int, characters: set[str] | None, errors: list[s
         style = "explainer"
     out["style"] = style
     out["name"] = str(raw.get("name") or "").strip()[:40]
-    if style in ("explainer", "avx"):
+    if style in ("explainer", "avx", "beat"):
         if style == "explainer":
             preset = str(raw.get("preset") or "paper").lower()
             if preset not in _preset_ids():
@@ -272,7 +272,7 @@ def default_from_environ(environ: Mapping[str, str] | None = None) -> dict:
         total = DEFAULT_TOTAL
     style = (environ.get("VIDEO_STYLE") or "explainer").lower()
     batch: dict[str, Any] = {"count": total, "style": style if style in STYLES else "explainer"}
-    if batch["style"] == "avx":
+    if batch["style"] in ("avx", "beat"):
         batch.update(character=environ.get("CHARACTER", ""), bg=environ.get("LOOK_BG", ""), accent=environ.get("LOOK_ACCENT", ""))
     elif batch["style"] == "avatar":
         batch["character"] = environ.get("CHARACTER", "")
@@ -306,18 +306,18 @@ def _random_accent(day: date, batch: int, k: int, palette: list[str]) -> str:
 def family_of(look: Mapping[str, Any]) -> str:
     if look.get("style") == "avatar":
         return "avatar"
-    if look.get("style") == "avx":
-        return "avx"
+    if look.get("style") in ("avx", "beat"):
+        return look["style"]
     return "glass" if look.get("preset") == "cinematic-glass" else "paper"
 
 
-FAMILY_NAMES = {"paper": "Clean paper", "glass": "Dark glass", "avatar": "Avatar", "avx": "Avatar explainer"}
+FAMILY_NAMES = {"paper": "Clean paper", "glass": "Dark glass", "avatar": "Avatar", "avx": "Avatar explainer", "beat": "Deep dive"}
 
 
 def _avx_look(look: Mapping[str, Any]) -> dict[str, str]:
-    """An avatar explainer slot's look: its narrator (left out for the default, so the run's CHARACTER
+    """An avatar explainer (or deep dive) slot's look: its narrator (left out for the default, so the run's CHARACTER
     narrates), one background colour ("" = the house rhythm) and the animation colour ("" = from the ground)."""
-    out = {"style": "avx", "bg": look.get("bg") or "", "accent": look.get("accent") or ""}
+    out = {"style": "beat" if look.get("style") == "beat" else "avx", "bg": look.get("bg") or "", "accent": look.get("accent") or ""}
     if look.get("character"):
         out["character"] = look["character"]
     return out
@@ -351,7 +351,7 @@ def expand(lineup: Mapping[str, Any], day: date) -> list[dict]:
                 accent = _random_accent(day, bi, k, palette)
             else:
                 accent = b.get("accent", "")
-            if b["style"] == "avx":
+            if b["style"] in ("avx", "beat"):
                 look = _avx_look({**b, "accent": accent})
             else:
                 look = {"style": "explainer", "preset": b.get("preset") or "paper", "bg": b.get("bg", ""), "accent": accent}
@@ -360,7 +360,7 @@ def expand(lineup: Mapping[str, Any], day: date) -> list[dict]:
         if look.get("style") == "avatar":  # an override can switch a slot's format
             look = {"style": "avatar", "character": look.get("character", ""),
                     "background": look.get("background") or "gameplay"}
-        elif look.get("style") == "avx":
+        elif look.get("style") in ("avx", "beat"):
             look = _avx_look(look)
         else:
             look.setdefault("preset", "paper")
@@ -409,7 +409,7 @@ def write_scripts(slots: list[dict], day: date, total: int, editions: list, cove
     groups: dict[tuple, list[dict]] = {}
     for s in slots:
         look = s["look"]
-        if look.get("style") in ("avatar", "avx"):  # avx: one call writes every avatar explainer slot's scene list
+        if look.get("style") in ("avatar", "avx", "beat"):  # avx/beat: one call writes every slot of that format
             key: tuple = (look["style"],)
         else:
             key = ("explainer", look.get("preset", "paper"))
