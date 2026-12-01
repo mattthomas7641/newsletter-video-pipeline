@@ -237,11 +237,23 @@ def _maybe_year(m: re.Match) -> str:
     return m.group(0)
 
 
+_INITIALS_RE = re.compile(r"(?<![\w.])((?:[A-Z]\.){2,})(?=(\s+[A-Z0-9\"']|\s*$)?)")
+
+
+def _say_initials(m: re.Match) -> str:
+    letters = "-".join(m.group(1).replace(".", ""))
+    ends_sentence = m.group(2) is not None  # followed by a capital (a new sentence) or the end of the line
+    return letters + ("." if ends_sentence else "")
+
+
 def speakable(text: str) -> str:
     """Rewrites a line into what the narrator should say (see the module docstring)."""
     if not text:
         return text
     text = _MONEY_RE.sub(_say_money, text)
+    # Initials with dots: "U.S." was said "you. ess." (each dot read as a full stop, with a pause and a falling
+    # tone). Letters joined by hyphens are said in one breath; a final dot that ends the sentence is kept.
+    text = _INITIALS_RE.sub(_say_initials, text)
     for pattern, spoken in _TABLE:
         text = pattern.sub(spoken, text)
     # Model names and versions: "GPT-5" -> "GPT 5", "Qwen3.6-35B-A3B" -> "Qwen 3.6 35B A3B" ("dash" was spoken).
