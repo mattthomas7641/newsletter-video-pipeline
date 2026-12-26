@@ -575,6 +575,10 @@ def _build_short(script: Script, out_path: Path, audio_path: Path, work_dir: Pat
                 raise
     if not partial.exists() or partial.stat().st_size == 0:
         raise RuntimeError(f"Renderer exited cleanly but wrote no video for {out_path.name}")
+    from . import sfx
+
+    if sfx.enabled():
+        sfx.mix_into(partial, payload, _FFMPEG_EXE, work_dir)
     partial.replace(out_path)
     from .thumbnails import avatar_title_time, remember
 
